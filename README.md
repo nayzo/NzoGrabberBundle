@@ -22,6 +22,8 @@ Coming from version 3? See [UPGRADE-4.0.md](UPGRADE-4.0.md) for the changes to s
 Installation
 ------------
 
+Enable the PHP cURL (`ext-curl`) and DOM (`ext-dom`) extensions, then install the bundle:
+
 ```sh
 composer require nzo/grabber-bundle:^4.0
 ```
@@ -88,7 +90,7 @@ Links and asset URLs are resolved relative to the final page URL. If the first `
 
 ### Handle errors
 
-An invalid starting URL or exclusion URL raises `\InvalidArgumentException`. If fetching the starting document fails, the service throws `Nzo\GrabberBundle\Exception\CrawlException`. That covers transport failures, non-success HTTP statuses, refused redirects and responses that exceed the size limit or declare a non-HTML content type. Responses without a `Content-Type` are treated as HTML. During a recursive crawl, failures on later pages are skipped and the crawler continues with the remaining pages.
+An invalid starting URL or exclusion URL raises `\InvalidArgumentException`. If fetching the starting document fails, the service throws `Nzo\GrabberBundle\Exception\CrawlException`. That covers transport failures, non-success HTTP statuses, refused redirects and responses that exceed the size limit or declare a non-HTML content type. HTML and XHTML are parsed as HTML using the charset declared in `Content-Type` when provided. Responses without a `Content-Type` are treated as HTML. During a recursive crawl, failures on later pages are skipped and the crawler continues with the remaining pages.
 
 Configuration reference
 -----------------------
@@ -97,20 +99,20 @@ Configuration reference
 # config/packages/nzo_grabber.yaml
 nzo_grabber:
     max_depth: 2                 # The starting page is at depth 0. Links found at the last depth are reported but not fetched.
-    max_pages: 25                # Total HTTP requests per call, including the starting URL, redirects and failed requests.
-    timeout: 5.0                 # Idle timeout and maximum duration per HTTP request, in seconds (minimum: 0.001).
+    max_pages: 25                # Maximum page requests the crawler starts, including redirects and failed attempts.
+    timeout: 5.0                 # Idle timeout and maximum cURL transfer time per request, in seconds (minimum: 0.001).
     max_response_bytes: 2097152  # Maximum response body size per page, in bytes. Oversized pages are discarded.
     same_origin: true            # Restrict page links and redirects to the starting scheme, host and port.
     max_links: 1000              # Maximum unique URLs returned per call, including the start in link results.
 ```
 
-The crawl stops once it reaches the result limit. The timeout is per request, not a deadline for the whole crawl or DNS resolution.
+The crawl stops once it reaches the result limit. The request budget counts requests started by the crawler, not lower-level connection attempts. The timeout does not include the private-network guard's DNS lookup and is not a deadline for the whole crawl. A page is discarded if its declared `Content-Length` exceeds the limit or if reading the body reaches a chunk that would exceed it. This limits the body sent to the parser, not total network traffic or parsing memory.
 
 Security
 --------
 
 - Only absolute HTTP and HTTPS URLs without embedded credentials are requested. Each redirect is checked before it is followed; it consumes one request from the same budget.
-- The bundle uses a dedicated Symfony `NoPrivateNetworkHttpClient` to block private and reserved network destinations, including loopback. Its transport bypasses HTTP proxies and does not inherit application-wide HttpClient credentials or headers.
+- The bundle uses a dedicated Symfony `CurlHttpClient` wrapped in `NoPrivateNetworkHttpClient` to block private and reserved network destinations, including loopback. This transport bypasses HTTP proxies, disables HTTP/2 server push and does not inherit application-wide HttpClient credentials or headers.
 - Prefer application-owned starting URLs. If callers choose URLs, enforce a destination allowlist and outbound network restrictions in addition to these checks. Same-origin crawling still permits requests to paths on that origin. Do not expose the crawler as an unrestricted public endpoint.
 - When constructing `Grabber` manually or replacing `nzo_grabber.http_client`, you are responsible for the transport's network policy and ensuring it honors the crawler's request options.
 

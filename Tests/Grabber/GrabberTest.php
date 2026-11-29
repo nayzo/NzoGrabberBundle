@@ -82,6 +82,52 @@ class GrabberTest extends TestCase
         ], (new Grabber($client))->grabUrlsNoRecursive(self::SITE . '//docs/index'));
     }
 
+    /** @dataProvider equivalentReferences */
+    public function testEquivalentReferencesResolveToOneCanonicalUrl(string $relative, string $rootRelative, string $expectedPath): void
+    {
+        $html = \sprintf(
+            '<a href="%s">Relative</a><a href="%s">Root-relative</a><a href="//example.test%s">Scheme-relative</a><a href="%s%s">Absolute</a>',
+            $relative,
+            $rootRelative,
+            $rootRelative,
+            self::SITE,
+            $rootRelative,
+        );
+        $client = new MockHttpClient([new MockResponse($html)]);
+        $page = self::SITE . '/docs/chapter/index';
+
+        $this->assertSame([$page, self::SITE . $expectedPath], (new Grabber($client))->grabUrlsNoRecursive($page));
+    }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function equivalentReferences(): iterable
+    {
+        yield 'path space before query' => ['plan ?v=1', '/docs/chapter/plan%20?v=1', '/docs/chapter/plan%20?v=1'];
+        yield 'path space before fragment' => ['plan #top', '/docs/chapter/plan%20', '/docs/chapter/plan%20'];
+        yield 'encoded and literal dot segments' => ['%2e%2e/../plan?next=/a/../b', '/docs/chapter/%2e%2e/../plan?next=/a/../b', '/plan?next=/a/../b'];
+        yield 'terminal dot segment' => ['topics/.', '/docs/chapter/topics/.', '/docs/chapter/topics/'];
+        yield 'terminal parent segment' => ['topics/..', '/docs/chapter/topics/..', '/docs/chapter/'];
+        yield 'parent of the root' => ['../../../plan', '/docs/chapter/../../../plan', '/plan'];
+    }
+
+    /** @dataProvider declaredCharsets */
+    public function testLinkIsDecodedUsingTheHttpCharset(string $contentType, string $name, string $expectedPath): void
+    {
+        $client = new MockHttpClient([
+            new MockResponse('<a href="' . $name . '">Link</a>', ['response_headers' => ['Content-Type: ' . $contentType]]),
+        ]);
+
+        $this->assertSame([self::SITE . '/', self::SITE . $expectedPath], (new Grabber($client))->grabUrlsNoRecursive(self::SITE));
+    }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function declaredCharsets(): iterable
+    {
+        // The two bytes also form a valid UTF-8 sequence, but decode to different characters in ISO-8859-1.
+        yield 'ISO-8859-1' => ['text/html; charset=ISO-8859-1', "caf\xc3\xa9", '/caf%C3%83%C2%A9'];
+        yield 'quoted Shift_JIS in XHTML' => ['application/xhtml+xml; boundary="a;b"; ChArSeT = "Shift_JIS"', "\x83\x65\x83\x58\x83\x67", '/%E3%83%86%E3%82%B9%E3%83%88'];
+    }
+
     public function testRequestBudgetKeepsDiscoveredLinksEvenWhenTheyAreNotFetched(): void
     {
         $client = new MockHttpClient([new MockResponse('<a href="/guide">Guide</a><a href="/faq">FAQ</a>')]);

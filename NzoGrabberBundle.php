@@ -21,10 +21,9 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigura
 use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
-use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\HttpClient\CurlHttpClient;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
-use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 class NzoGrabberBundle extends AbstractBundle
 {
@@ -52,7 +51,7 @@ class NzoGrabberBundle extends AbstractBundle
         $services = $container->services();
         // Disable HTTP/2 server push so only requested pages are downloaded.
         $services->set('nzo_grabber.http_client', NoPrivateNetworkHttpClient::class)
-            ->args([inline_service(HttpClientInterface::class)->factory([HttpClient::class, 'create'])->args([['no_proxy' => '*'], 6, 0])])
+            ->args([inline_service(CurlHttpClient::class)->args([['no_proxy' => '*'], 6, 0])])
             ->tag('kernel.reset', ['method' => 'reset']);
 
         $services->set('nzo_grabber.grabber', Grabber::class)

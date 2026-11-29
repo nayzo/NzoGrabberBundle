@@ -13,13 +13,12 @@ declare(strict_types=1);
 
 namespace Nzo\GrabberBundle\Grabber;
 
-use Symfony\Component\DomCrawler\UriResolver;
-
 /** @internal */
 final class Url
 {
     private const MAX_LENGTH = 8192;
 
+    /** @param string $base A normalized absolute URL */
     public static function resolve(string $reference, string $base): ?string
     {
         $reference = trim($reference, " \t\n\r\f");
@@ -27,26 +26,25 @@ final class Url
             return null;
         }
 
-        // Older versions of UriResolver can treat slashes in a relative reference's query as path segments.
         $reference = substr($reference, 0, strcspn($reference, '#'));
         $queryOffset = strcspn($reference, '?');
-        if (0 === $queryOffset) {
-            return self::normalize(UriResolver::resolve($reference, $base));
-        }
-
         $path = substr($reference, 0, $queryOffset);
-        if ('0' === $path) {
-            $path = './0';
+        if (1 === preg_match('/^[a-z][a-z0-9+.-]*:/i', $path)) {
+            return self::normalize($reference);
+        }
+        if (str_starts_with($path, '//')) {
+            return self::normalize(substr($base, 0, strcspn($base, ':')) . ':' . $reference);
         }
 
-        // Keep a double slash in the base path from being parsed as a second authority.
         $origin = self::origin($base);
-        $basePath = substr($base, \strlen($origin));
-        if (str_starts_with($basePath, '//')) {
-            $base = $origin . '/.' . $basePath;
+        $basePath = explode('?', substr($base, \strlen($origin)), 2)[0];
+        if ('' === $path) {
+            $path = $basePath;
+        } elseif (!str_starts_with($path, '/')) {
+            $path = substr($basePath, 0, strrpos($basePath, '/') + 1) . $path;
         }
 
-        return self::normalize(UriResolver::resolve($path, $base) . substr($reference, $queryOffset));
+        return self::build($origin, $path, substr($reference, $queryOffset));
     }
 
     public static function normalize(string $url): ?string
@@ -73,18 +71,22 @@ final class Url
         }
 
         $origin = $scheme . '://' . $host . ($port === $defaultPort ? '' : ':' . $port);
-        $path = self::removeDotSegments(self::encode($parts['path'] ?? '/'));
-        $query = isset($parts['query']) ? '?' . self::encode($parts['query']) : '';
 
-        $normalized = $origin . $path . $query;
-
-        return \strlen($normalized) <= self::MAX_LENGTH ? $normalized : null;
+        return self::build($origin, $parts['path'] ?? '/', isset($parts['query']) ? '?' . $parts['query'] : '');
     }
 
     /** @param string $url A normalized URL */
     public static function origin(string $url): string
     {
         return implode('/', \array_slice(explode('/', $url, 4), 0, 3));
+    }
+
+    private static function build(string $origin, string $path, string $query): ?string
+    {
+        // Encode before removing dot segments so escapes and trailing path spaces are handled consistently.
+        $url = $origin . self::removeDotSegments(self::encode($path)) . self::encode($query);
+
+        return \strlen($url) <= self::MAX_LENGTH ? $url : null;
     }
 
     private static function isValidHost(string $host): bool

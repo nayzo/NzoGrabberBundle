@@ -19,6 +19,7 @@ use Nzo\GrabberBundle\Tests\Functional\Fixtures\TestKernel;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpClient\CurlHttpClient;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -61,22 +62,20 @@ class BundleTest extends TestCase
         $this->assertSame(1.25, $response->getRequestOptions()['timeout']);
     }
 
-    public function testBundleUsesThePrivateNetworkGuardByDefault(): void
+    public function testBundleUsesCurlWithThePrivateNetworkGuardByDefault(): void
     {
         $this->kernel = new TestKernel($this->directory);
         $this->kernel->boot();
         $container = $this->kernel->getContainer()->get('test.service_container');
 
-        $this->assertInstanceOf(NoPrivateNetworkHttpClient::class, $container->get('nzo_grabber.http_client'));
-    }
+        $client = $container->get('nzo_grabber.http_client');
+        $this->assertInstanceOf(NoPrivateNetworkHttpClient::class, $client);
+        $this->assertInstanceOf(CurlHttpClient::class, (new \ReflectionProperty(NoPrivateNetworkHttpClient::class, 'client'))->getValue($client));
 
-    public function testPrivateNetworkGuardRejectsLoopbackBeforeReachingTheTransport(): void
-    {
-        $transport = new MockHttpClient(fn () => $this->fail('The network transport must not be called.'));
-
+        // The guard rejects a loopback literal before sending a request or resolving a host.
         $this->expectException(TransportExceptionInterface::class);
         $this->expectExceptionMessage('blocked');
-        (new NoPrivateNetworkHttpClient($transport))->request('GET', 'http://127.0.0.1/');
+        $client->request('GET', 'http://127.0.0.1/');
     }
 
     public function testInvalidConfigurationFailsDuringContainerBuild(): void

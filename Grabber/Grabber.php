@@ -15,6 +15,7 @@ namespace Nzo\GrabberBundle\Grabber;
 
 use Nzo\GrabberBundle\Exception\CrawlException;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
@@ -280,15 +281,35 @@ class Grabber
                 $response?->cancel();
             }
 
-            $crawler = new Crawler();
-            if ('' !== $html) {
-                // Parse XHTML in HTML mode too; the same selectors and safety rules apply.
-                $crawler->addContent($html, 'text/html');
-            }
+            $crawler = $this->parseHtml($html, $contentType);
             $base = $crawler->filter('base[href]')->extract(['href'])[0] ?? null;
 
             return [$crawler, (\is_string($base) ? Url::resolve($base, $url) : null) ?? $url];
         }
+    }
+
+    private function parseHtml(string $html, ?string $contentType): Crawler
+    {
+        $crawler = new Crawler();
+        if ('' === $html) {
+            return $crawler;
+        }
+
+        $charset = HeaderUtils::combine(HeaderUtils::split($contentType ?? '', ';='))['charset'] ?? null;
+        if (\is_string($charset) && '' !== $charset) {
+            try {
+                $crawler->addHtmlContent($html, $charset);
+
+                return $crawler;
+            } catch (\ValueError) {
+                // Fall back to DomCrawler's encoding detection if the parser rejects the declared charset.
+            }
+        }
+
+        // Parse XHTML in HTML mode too; the same selectors and safety rules apply.
+        $crawler->addContent($html, 'text/html');
+
+        return $crawler;
     }
 
     private function readBody(ResponseInterface $response, ?string $contentLength): string
