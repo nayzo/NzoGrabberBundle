@@ -1,160 +1,120 @@
 NzoGrabberBundle
 ================
 
-[![Build Status](https://travis-ci.org/nayzo/NzoGrabberBundle.svg?branch=master)](https://travis-ci.org/nayzo/NzoGrabberBundle)
+[![tests](https://github.com/nayzo/NzoGrabberBundle/actions/workflows/tests.yaml/badge.svg)](https://github.com/nayzo/NzoGrabberBundle/actions/workflows/tests.yaml)
+[![Total Downloads](https://poser.pugx.org/nzo/grabber-bundle/downloads)](https://packagist.org/packages/nzo/grabber-bundle)
 [![Latest Stable Version](https://poser.pugx.org/nzo/grabber-bundle/v/stable)](https://packagist.org/packages/nzo/grabber-bundle)
 
+A Symfony bundle that crawls HTML pages and extracts links, images, scripts and stylesheets for tasks such as building a link inventory.
 
-The **NzoGrabberBundle** is a Symfony Bundle used to ``Crawl`` and to ``Grab`` all types of ``links``, ``URLs`` and ``Tags`` for (img, js, css) from any website.
+Which version do I need?
+------------------------
 
-Features include:
+| Your application | Bundle version | Install |
+|---|---|---|
+| Symfony 6.4, 7 or 8, with PHP 8.1 or later as required by Symfony | **4** | `composer require nzo/grabber-bundle:^4.0` |
+| Symfony 3 or 4 | **3** | `composer require nzo/grabber-bundle:^3.0` |
 
-- Compatible Symfony version 3 & 4
-- Url Grabber/Crawler for ``HTTP/HTTPS``
-- Url Grabber/Crawler for ``HREF / SRC / IMG`` types
-- Exclude any type of file by extension
-- Prevent specified URLs from Grabbing
-- Compatible php version 5 & 7
+The documentation for version 3 is [on the 3.x branch](https://github.com/nayzo/NzoGrabberBundle/tree/3.x#readme).
 
+Coming from version 3? See [UPGRADE-4.0.md](UPGRADE-4.0.md) for the changes to service wiring, results and error handling.
 
-Installation 
+Installation
 ------------
 
-### Through Composer:
-
-Install the bundle:
-
-```
-$ composer require nzo/grabber-bundle
+```sh
+composer require nzo/grabber-bundle:^4.0
 ```
 
+Symfony Flex registers the bundle automatically. Without Flex, add it to `config/bundles.php`:
 
-
-### Register the bundle in app/AppKernel.php (Symfony V3):
-
-``` php
-// app/AppKernel.php
-
-public function registerBundles()
-{
-    return array(
-        // ...
-        new Nzo\GrabberBundle\NzoGrabberBundle(),
-    );
-}
+```php
+return [
+    // ...
+    Nzo\GrabberBundle\NzoGrabberBundle::class => ['all' => true],
+];
 ```
+
+No configuration is required to start.
 
 Usage
 -----
 
-In the controller use the Grabber service and specify the options needed:
+### Crawl a section of a site
 
-Get all URLs:
-
-```php
-     public function indexAction($url)
-    {
-        $tableOfUrls = $this->get('nzo_grabber.grabber')->grabUrls($url);
-
-        //....
-    }
-```
-
-OR .. get all URLs not recursively:
-
-Get all URLs no recursive:
+Inject `Grabber` into a service, command or controller. For example, collect the links found in a documentation site while skipping its archive, previews and downloads:
 
 ```php
-     public function indexAction($url)
-    {
-        $tableOfUrls = $this->get('nzo_grabber.grabber')->grabUrlsNoRecursive($url);
+use Nzo\GrabberBundle\Grabber\Grabber;
 
-        //....
+class DocumentationLinks
+{
+    public function __construct(private Grabber $grabber)
+    {
     }
+
+    /** @return list<string> */
+    public function collect(): array
+    {
+        return $this->grabber->grabUrls(
+            'https://docs.example.com/guide/',
+            notScannedUrlsTab: ['https://docs.example.com/guide/archive/'],
+            exclude: '/preview/',
+            extensionTab: ['pdf', 'zip'],
+        );
+    }
+}
 ```
 
-OR .. get all URLs that does not figure in the ``exclude array``:
+The crawler follows `<a href>` links in breadth-first order. By default, it stays on the starting URL's origin: the same scheme, host and effective port. A starting path such as `/guide/` does not otherwise restrict the crawl to that path.
+
+- `notScannedUrlsTab` excludes exact, normalized absolute URLs.
+- `exclude` excludes URLs containing a case-sensitive substring.
+- `extensionTab` excludes path suffixes such as `.pdf`, case-insensitively and regardless of the query string. The leading dot is optional in the list.
+
+The starting URL is always fetched and appears first in the result. The filters apply to discovered links and redirect targets. The result lists links discovered, even if they were not fetched due to a limit or if fetching them failed. It is not a list of verified working URLs.
+
+Use `grabUrlsNoRecursive($url, $exclude, $extensionTab)` to list links from just the starting document, without following them. Both filters are optional. The bundle still follows allowed redirects to reach that document.
+
+### Extract assets from one page
 
 ```php
-     public function indexAction($url)
-    {
-        $notScannedUrlsTab = ['http://www.exemple.com/about']
-        $tableOfUrls = $this->get('nzo_grabber.grabber')->grabUrls($url, $notScannedUrlsTab);
-
-        //....
-    }
+$assets = $grabber->grabAssets('https://docs.example.com/guide/');
 ```
 
-OR .. you can exclude URLs that contains a specified ``text`` and also you can select by ``file extension``:
+The result is a flat list of unique URLs, ordered by stylesheets, images, then scripts. Use `grabCss()`, `grabImg()` or `grabJs()` on their own if you need only one type. They read `link[rel][href]` with a `stylesheet` relationship, `img[src]` and `script[src]`, respectively. External asset URLs are included, but no assets are downloaded. Inline content, `srcset` and links generated by JavaScript are not read.
 
-```php
-     public function indexAction($url)
-    {
-        $exclude = 'someText_to_exclude';
-        $tableOfUrls = $this->get('nzo_grabber.grabber')->grabUrls($url, null, $exclude, array('png', 'pdf'));
+Links and asset URLs are resolved relative to the final page URL. If the first `<base href>` points to a valid HTTP or HTTPS URL, that URL is used as the base instead. Fragments are stripped, empty and fragment-only references are ignored, and query strings are retained. `/guide` and `/guide/` remain distinct. Use ASCII hostnames, including Punycode for internationalized domain names. References and normalized URLs longer than 8,192 bytes are rejected.
 
-        //....
-    }
+### Handle errors
+
+An invalid starting URL or exclusion URL raises `\InvalidArgumentException`. If fetching the starting document fails, the service throws `Nzo\GrabberBundle\Exception\CrawlException`. That covers transport failures, non-success HTTP statuses, refused redirects and responses that exceed the size limit or declare a non-HTML content type. Responses without a `Content-Type` are treated as HTML. During a recursive crawl, failures on later pages are skipped and the crawler continues with the remaining pages.
+
+Configuration reference
+-----------------------
+
+```yaml
+# config/packages/nzo_grabber.yaml
+nzo_grabber:
+    max_depth: 2                 # The starting page is at depth 0. Links found at the last depth are reported but not fetched.
+    max_pages: 25                # Total HTTP requests per call, including the starting URL, redirects and failed requests.
+    timeout: 5.0                 # Idle timeout and maximum duration per HTTP request, in seconds (minimum: 0.001).
+    max_response_bytes: 2097152  # Maximum response body size per page, in bytes. Oversized pages are discarded.
+    same_origin: true            # Restrict page links and redirects to the starting scheme, host and port.
+    max_links: 1000              # Maximum unique URLs returned per call, including the start in link results.
 ```
 
-OR .. get all URLs selected by ``file extension``:
+The crawl stops once it reaches the result limit. The timeout is per request, not a deadline for the whole crawl or DNS resolution.
 
-```php
-     public function indexAction($url)
-    {
-        $tableOfUrls = $this->get('nzo_grabber.grabber')->grabUrls($url, null, null, array('png', 'pdf'));
+Security
+--------
 
-        //....
-    }
-```
-
-OR .. get all ``Img Files`` from the specified URL:
-
-```php
-     public function indexAction($url)
-    {
-        $img = $this->get('nzo_grabber.grabber')->grabImg($url);
-
-        //....
-    }
-```
-
-OR .. get all ``Js Files`` from the specified URL:
-
-```php
-     public function indexAction($url)
-    {
-        $js = $this->get('nzo_grabber.grabber')->grabJs($url);
-
-        //....
-    }
-```
-
-OR .. get all ``Css Files`` from the specified URL:
-
-```php
-     public function indexAction($url)
-    {
-        $css = $this->get('nzo_grabber.grabber')->grabCss($url);
-
-        //....
-    }
-```
-
-OR .. get all ``Css``, ``Img`` and ``Js`` Files from the specified URL:
-
-```php
-     public function indexAction($url)
-    {
-        $extrat = $this->get('nzo_grabber.grabber')->grabExtrat($url);
-
-        //....
-    }
-```
+- Only absolute HTTP and HTTPS URLs without embedded credentials are requested. Each redirect is checked before it is followed; it consumes one request from the same budget.
+- The bundle uses a dedicated Symfony `NoPrivateNetworkHttpClient` to block private and reserved network destinations, including loopback. Its transport bypasses HTTP proxies and does not inherit application-wide HttpClient credentials or headers.
+- Prefer application-owned starting URLs. If callers choose URLs, enforce a destination allowlist and outbound network restrictions in addition to these checks. Same-origin crawling still permits requests to paths on that origin. Do not expose the crawler as an unrestricted public endpoint.
+- When constructing `Grabber` manually or replacing `nzo_grabber.http_client`, you are responsible for the transport's network policy and ensuring it honors the crawler's request options.
 
 License
 -------
 
-This bundle is under the MIT license. See the complete license in the bundle:
-
-See [Resources/doc/LICENSE](https://github.com/nayzo/NzoGrabberBundle/blob/master/Resources/doc/LICENSE)
+This bundle is under the MIT license. See the [LICENSE](LICENSE) file.
